@@ -1,0 +1,1538 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>投資組合戰情室 | Investment Dashboard</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <!-- Vue 3 -->
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <!-- PapaParse for CSV -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.3.0/papaparse.min.js"></script>
+    <!-- Icons -->
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+
+    <style>
+        body { font-family: 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif; background-color: #f8fafc; color: #334155; }
+        .card { @apply bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden transition-all duration-300; }
+        .card-header { @apply bg-slate-100/50 px-5 py-3 border-b border-slate-100 flex justify-between items-center; }
+        .card-body { @apply p-5; }
+        .stat-value { @apply font-bold text-slate-800 tracking-tight font-feature-settings-tnum; }
+        .stat-label { @apply text-xs font-bold text-slate-400 uppercase tracking-wider; }
+        .text-num { font-feature-settings: "tnum"; font-variant-numeric: tabular-nums; }
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
+        ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+        .modal-enter-active, .modal-leave-active { transition: opacity 0.2s ease; }
+        .modal-enter-from, .modal-leave-to { opacity: 0; }
+        .slide-in-right { animation: slideIn 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+        @keyframes slideIn { from { transform: translateX(100%); } to { transform: translateX(0); } }
+    </style>
+</head>
+<body>
+
+<div id="app" class="min-h-screen flex flex-col">
+    
+    <!-- Header -->
+    <header class="bg-slate-900 text-white sticky top-0 z-30 shadow-lg backdrop-blur-md bg-opacity-95">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+            <div class="flex items-center gap-3">
+                <div class="bg-indigo-500 text-white p-2 rounded-lg shadow-inner bg-gradient-to-br from-indigo-500 to-indigo-600">
+                    <i class="fa-solid fa-chart-line"></i>
+                </div>
+                <div>
+                    <h1 class="text-xl font-bold tracking-tight leading-none">投資組合戰情室</h1>
+                    <span class="text-xs text-slate-400 font-medium">Alpha Seeker v3.7</span>
+                </div>
+            </div>
+            
+            <div class="flex items-center gap-4 text-sm">
+                <div class="hidden sm:flex items-center gap-2 bg-slate-800 py-1 px-3 rounded-full border border-slate-700">
+                    <div class="w-2 h-2 rounded-full" :class="dataSourceColor"></div>
+                    <span class="text-slate-300 text-xs font-medium">{{ dataSourceType }}</span>
+                </div>
+                <!-- 設定按鈕改為永遠顯示 -->
+                <button @click="toggleSettings" class="text-slate-400 hover:text-white transition bg-slate-800 p-2 rounded-full hover:bg-slate-700">
+                    <i class="fa-solid fa-gear"></i>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Settings Modal -->
+    <div v-if="showSettings" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900 bg-opacity-75 backdrop-blur-sm transition-opacity">
+        <div class="bg-white rounded-xl p-6 w-96 shadow-2xl transform transition-all border border-slate-200">
+            <h3 class="text-lg font-bold mb-4 text-slate-800">設定資料來源 (CSV)</h3>
+            <p class="text-sm text-slate-500 mb-2">Google Sheet CSV 發布連結：</p>
+            <input v-model="googleSheetUrl" class="w-full border border-slate-300 p-2.5 rounded-lg mb-4 text-sm focus:ring-2 focus:ring-indigo-500 outline-none transition" placeholder="https://docs.google.com/.../output=csv">
+            <div class="flex justify-end gap-2">
+                <button @click="showSettings = false" class="px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-lg text-sm font-medium transition">取消</button>
+                <button @click="fetchData(googleSheetUrl)" class="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 shadow-md text-sm font-medium transition">更新資料</button>
+            </div>
+        </div>
+    </div>
+
+    <main class="flex-grow max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 w-full space-y-8">
+
+        <!-- 0. US Bubble Thermometer -->
+        <section>
+            <div class="flex items-center gap-2 mb-4">
+                <h2 class="text-lg font-bold text-slate-800 flex items-center gap-2">
+                    <i class="fa-solid fa-fire text-rose-500"></i>
+                    美股泡沫溫度計 (US Bubble Thermometer)
+                </h2>
+                <span class="text-[10px] bg-slate-200 text-slate-500 px-2 py-0.5 rounded-full font-bold uppercase tracking-wide">
+                    Beta
+                </span>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                <!-- 左：總體分數 -->
+                <div class="card lg:col-span-1 border-l-4" 
+                     :class="bubbleScore >= 80 ? 'border-l-rose-500' 
+                             : bubbleScore >= 65 ? 'border-l-amber-500'
+                             : bubbleScore >= 40 ? 'border-l-blue-500'
+                             : 'border-l-emerald-500'">
+                    <div class="p-5 flex items-center justify-between">
+                        <div>
+                            <div class="stat-label">綜合泡沫指數</div>
+                            <div class="text-4xl font-extrabold mt-2 text-num" :class="bubbleLevelClass">
+                                {{ bubbleScore }}
+                            </div>
+                            <div class="mt-1 text-xs font-medium text-slate-500">
+                                {{ bubbleLevelText }}
+                            </div>
+                        </div>
+                        <div class="w-16 h-16 rounded-full flex items-center justify-center text-white text-2xl shadow-inner transition-colors duration-500"
+                             :class="bubbleScore >= 80 ? 'bg-rose-500'
+                                     : bubbleScore >= 65 ? 'bg-amber-400'
+                                     : bubbleScore >= 40 ? 'bg-blue-500'
+                                     : 'bg-emerald-500'">
+                            <i class="fa-solid fa-temperature-high"></i>
+                        </div>
+                    </div>
+                    <div class="px-5 pb-4">
+                        <div class="w-full h-2 rounded-full bg-slate-200 overflow-hidden">
+                            <div class="h-full rounded-full transition-all duration-700 ease-out"
+                                 :style="{ width: bubbleScore + '%' }"
+                                 :class="bubbleScore >= 80 ? 'bg-rose-500'
+                                         : bubbleScore >= 65 ? 'bg-amber-400'
+                                         : bubbleScore >= 40 ? 'bg-blue-500'
+                                         : 'bg-emerald-500'"></div>
+                        </div>
+                        <div class="mt-1 text-[10px] text-slate-400 text-right flex justify-between">
+                            <span>0</span>
+                            <span>100 (過熱)</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 右：四個子指標 -->
+                <div class="lg:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <!-- SPY vs 200MA -->
+                    <div class="card border-l-4 border-l-indigo-500">
+                        <div class="p-4 flex justify-between items-center">
+                            <div>
+                                <div class="stat-label">SPY vs 200MA 乖離</div>
+                                <div class="text-xl font-bold text-slate-800 mt-1">
+                                    {{
+                                        bubbleRaw.spyPrice && bubbleRaw.spyMA200
+                                        ? ((bubbleRaw.spyPrice - bubbleRaw.spyMA200) / bubbleRaw.spyMA200 * 100).toFixed(1) + '%'
+                                        : '-'
+                                    }}
+                                </div>
+                                <div class="text-xs text-slate-500 mt-1">
+                                    分數：{{ Math.round(indicatorScores.spyDevScore) }}
+                                </div>
+                            </div>
+                            <div class="w-10 h-10 rounded-full bg-indigo-50 text-indigo-600 flex items-center justify-center">
+                                <i class="fa-solid fa-arrow-trend-up"></i>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- SPY 12M Return -->
+                    <div class="card border-l-4 border-l-emerald-500">
+                        <div class="p-4 flex justify-between items-center">
+                            <div>
+                                <div class="stat-label">SPY 12M 報酬</div>
+                                <div class="text-xl font-bold text-slate-800 mt-1">
+                                    {{ bubbleRaw.spy12mReturn !== null ? (bubbleRaw.spy12mReturn * 100).toFixed(1) + '%' : '-' }}
+                                </div>
+                                <div class="text-xs text-slate-500 mt-1">
+                                    分數：{{ Math.round(indicatorScores.spyRetScore) }}
+                                </div>
+                            </div>
+                            <div class="w-10 h-10 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center">
+                                <i class="fa-solid fa-chart-line"></i>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Put/Call -->
+                    <div class="card border-l-4 border-l-amber-500">
+                        <div class="p-4 flex justify-between items-center">
+                            <div>
+                                <div class="stat-label">Equity Put/Call Ratio</div>
+                                <div class="text-xl font-bold text-slate-800 mt-1">
+                                    {{ bubbleRaw.putCall ?? '-' }}
+                                </div>
+                                <div class="text-xs text-slate-500 mt-1">
+                                    分數：{{ Math.round(indicatorScores.pcScore) }}
+                                </div>
+                            </div>
+                            <div class="w-10 h-10 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center">
+                                <i class="fa-solid fa-scale-balanced"></i>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 10Y Yield -->
+                    <div class="card border-l-4 border-l-slate-500">
+                        <div class="p-4 flex justify-between items-center">
+                            <div>
+                                <div class="stat-label">10Y 美債殖利率</div>
+                                <div class="text-xl font-bold text-slate-800 mt-1">
+                                    {{ bubbleRaw.us10y !== null ? bubbleRaw.us10y.toFixed(2) + '%' : '-' }}
+                                </div>
+                                <div class="text-xs text-slate-500 mt-1">
+                                    分數：{{ Math.round(indicatorScores.y10Score) }}
+                                </div>
+                            </div>
+                            <div class="w-10 h-10 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center">
+                                <i class="fa-solid fa-percent"></i>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- 1. Market Sentiment -->
+        <section>
+            <div class="flex items-center gap-2 mb-4">
+                <h2 class="text-lg font-bold text-slate-800 flex items-center gap-2">
+                    <i class="fa-solid fa-temperature-half text-rose-500"></i> 市場氣候 (Sentiment)
+                </h2>
+                <span v-if="dataSourceType === 'DEMO'" class="text-[10px] bg-slate-200 text-slate-500 px-2 py-0.5 rounded-full font-bold uppercase tracking-wide">Demo Data</span>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+                <!-- CNN Fear & Greed -->
+                <div class="card border-l-4" :class="getSentimentColor(sentiment.cnn, 'cnn')">
+                    <div class="p-4 flex items-center justify-between">
+                        <div>
+                            <div class="stat-label">CNN 恐懼貪婪</div>
+                            <div class="stat-value text-2xl mt-1">{{ sentiment.cnn }}</div>
+                            <div class="text-xs font-medium mt-0.5" :class="getSentimentTextColor(sentiment.cnn, 'cnn')">
+                                {{ getSentimentText(sentiment.cnn, 'cnn') }}
+                            </div>
+                        </div>
+                        <div class="h-10 w-10 rounded-full flex items-center justify-center text-white text-lg shadow-sm"
+                             :class="getSentimentBgColor(sentiment.cnn, 'cnn')">
+                            <i class="fa-solid fa-gauge-high"></i>
+                        </div>
+                    </div>
+                </div>
+                <!-- VIX -->
+                <div class="card border-l-4" :class="getSentimentColor(sentiment.vix, 'vix')">
+                    <div class="p-4 flex items-center justify-between">
+                        <div>
+                            <div class="stat-label">VIX 波動率</div>
+                            <div class="stat-value text-2xl mt-1">{{ sentiment.vix }}</div>
+                            <div class="text-xs font-medium mt-0.5 text-slate-500">
+                                <span v-if="sentiment.vix < 15"><i class="fa-solid fa-arrow-down text-emerald-500"></i> 低檔盤整</span>
+                                <span v-else-if="sentiment.vix > 30"><i class="fa-solid fa-triangle-exclamation text-rose-500"></i> 極度恐懼</span>
+                                <span v-else>正常區間</span>
+                            </div>
+                        </div>
+                        <div class="h-10 w-10 rounded-full bg-slate-100 flex items-center justify-center text-slate-500">
+                            <i class="fa-solid fa-wave-square"></i>
+                        </div>
+                    </div>
+                </div>
+                <!-- NAAIM Exposure -->
+                <div class="card border-l-4 border-l-blue-500">
+                    <div class="p-4">
+                        <div class="flex justify-between items-center mb-2">
+                            <div class="stat-label">NAAIM 經理人持倉</div>
+                            <div class="stat-value text-lg text-blue-600">{{ sentiment.naaim }}%</div>
+                        </div>
+                        <div class="w-full bg-s
+                        late-200 rounded-full h-2.5 overflow-hidden">
+                            <div class="bg-blue-600 h-2.5 rounded-full" :style="{ width: Math.min(sentiment.naaim, 100) + '%' }"></div>
+                        </div>
+                        <div class="text-[10px] text-right mt-1 text-slate-400"> >90% 視為擁擠(過熱)</div>
+                    </div>
+                </div>
+                <!-- Nasdaq Deviation -->
+                <div class="card border-l-4" :class="sentiment.nasdaqDev > 15 ? 'border-l-rose-500' : 'border-l-emerald-500'">
+                    <div class="p-4 flex items-center justify-between">
+                        <div>
+                            <div class="stat-label">Nasdaq vs MA200</div>
+                            <div class="stat-value text-2xl mt-1" :class="sentiment.nasdaqDev > 15 ? 'text-rose-600' : 'text-emerald-600'">
+                                +{{ sentiment.nasdaqDev }}%
+                            </div>
+                            <div class="text-xs text-slate-500 mt-0.5">乖離率 > 15% 警戒</div>
+                        </div>
+                        <div class="h-10 w-10 rounded-full flex items-center justify-center text-lg"
+                             :class="sentiment.nasdaqDev > 15 ? 'bg-rose-100 text-rose-600' : 'bg-emerald-100 text-emerald-600'">
+                            <i class="fa-solid fa-arrow-trend-up"></i>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- 2. KPI Hero Section -->
+        <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
+            
+            <!-- (1) Account Performance -->
+            <div class="card hover:shadow-md transition group bg-slate-900 text-white border-slate-800">
+                <div class="p-5 flex flex-col h-full justify-between space-y-2">
+                    <div>
+                        <div class="flex items-center justify-between mb-1">
+                            <div class="text-xs font-bold text-slate-400 uppercase tracking-wider">整體帳戶績效</div>
+                            <div class="w-8 h-8 rounded-lg bg-teal-500/20 text-teal-400 flex items-center justify-center">
+                                <i class="fa-solid fa-chart-line"></i>
+                            </div>
+                        </div>
+                        <div class="text-xs text-slate-400">累積入金 (Contribution)</div>
+                        <div class="text-lg font-bold text-white text-num">
+                            {{ formatCurrency(account.totalContribution) }}
+                        </div>
+                    </div>
+                    
+                    <div class="space-y-1 pt-2 border-t border-slate-700/50">
+                        <div class="flex justify-between items-center text-xs">
+                            <span class="text-slate-400">ROI</span>
+                            <span v-if="account.roi !== null" class="font-bold font-mono"
+                                  :class="account.roi >= 0 ? 'text-emerald-400' : 'text-rose-400'">
+                                {{ account.roi > 0 ? '+' : '' }}{{ (account.roi * 100).toFixed(1) }}%
+                            </span>
+                        </div>
+                        <div class="flex justify-between items-center text-xs">
+                            <span class="text-slate-400">年化 IRR</span>
+                            <span v-if="account.irr !== null" class="font-bold font-mono"
+                                  :class="account.irr >= 0 ? 'text-emerald-400' : 'text-rose-400'">
+                                {{ account.irr > 0 ? '+' : '' }}{{ (account.irr * 100).toFixed(1) }}%
+                            </span>
+                            <span v-else class="text-slate-500 font-mono">-</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- (2) Total Assets -->
+            <div class="card hover:shadow-md transition group">
+                <div class="p-5">
+                    <div class="flex items-center justify-between mb-3">
+                        <div class="stat-label">總資產 (Total Assets)</div>
+                        <div class="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center">
+                            <i class="fa-solid fa-landmark"></i>
+                        </div>
+                    </div>
+                    <div class="text-2xl font-bold text-slate-800 text-num truncate">
+                        {{ formatCurrency(kpi.totalAssets) }}
+                    </div>
+                    <div class="text-xs text-slate-400 mt-1">Cash + Stock Value</div>
+                </div>
+            </div>
+
+            <!-- (3) Cash Position -->
+            <div class="card hover:shadow-md transition group border-l-4 border-l-slate-300">
+                <div class="p-5 flex flex-col justify-between h-full">
+                    <div>
+                        <div class="flex items-center justify-between mb-2">
+                            <div class="stat-label">現金水位 (Cash)</div>
+                            <div class="w-8 h-8 rounded-lg bg-slate-100 text-slate-600 flex items-center justify-center">
+                                <i class="fa-solid fa-money-bill-wave"></i>
+                            </div>
+                        </div>
+                        <div class="text-2xl font-bold text-slate-800 text-num truncate">
+                            {{ formatCurrency(kpi.cashBalance) }}
+                        </div>
+                    </div>
+                    <div class="mt-2">
+                        <div class="flex justify-between text-xs mb-1">
+                            <span class="font-bold text-slate-500">{{ kpi.cashRatio }}%</span>
+                            <span class="text-slate-400">of Portfolio</span>
+                        </div>
+                        <div class="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                            <div class="h-full bg-slate-400 rounded-full" :style="{ width: kpi.cashRatio + '%' }"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- (4) Portfolio ROI (Unrealized) -->
+            <div class="card hover:shadow-md transition group">
+                <div class="p-5">
+                    <div class="flex items-center justify-between mb-3">
+                        <div class="stat-label">持股未實現投報率(ROI)</div>
+                        <div class="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
+                            <i class="fa-solid fa-percent"></i>
+                        </div>
+                    </div>
+                    <div class="text-2xl font-bold text-num truncate" :class="kpi.portfolioROI >= 0 ? 'text-emerald-600' : 'text-rose-600'">
+                        {{ kpi.portfolioROI > 0 ? '+' : '' }}{{ kpi.portfolioROI }}%
+                    </div>
+                    <div class="text-xs text-slate-400 mt-1">Unrealized P/L %</div>
+                </div>
+            </div>
+
+            <!-- (5) Holdings Count -->
+            <div class="card hover:shadow-md transition group">
+                <div class="p-5">
+                    <div class="flex items-center justify-between mb-3">
+                        <div class="stat-label">持股檔數</div>
+                        <div class="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
+                            <i class="fa-solid fa-layer-group"></i>
+                        </div>
+                    </div>
+                    <div class="text-2xl font-bold text-slate-800 text-num">
+                        {{ kpi.activeSymbols }} <span class="text-sm font-normal text-slate-400">檔</span>
+                    </div>
+                    <div class="text-xs text-slate-400 mt-1">{{ formatNumber(kpi.totalShares) }} Shares</div>
+                </div>
+            </div>
+
+             <!-- (6) YTD -->
+             <div class="card hover:shadow-md transition group">
+                <div class="p-5">
+                    <div class="flex items-center justify-between mb-3">
+                        <div class="stat-label">今年 YTD</div>
+                        <div class="w-8 h-8 rounded-lg bg-purple-50 text-purple-600 flex items-center justify-center">
+                            <i class="fa-solid fa-calendar-check"></i>
+                        </div>
+                    </div>
+                    <div class="text-2xl font-bold text-num truncate" :class="kpi.ytdPL >= 0 ? 'text-emerald-600' : 'text-rose-600'">
+                        {{ formatCurrency(kpi.ytdPL) }}
+                    </div>
+                    <div class="text-xs text-slate-400 mt-1">Year-to-Date</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 3. Main Charts Layout -->
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <!-- Left: Charts -->
+            <div class="lg:col-span-2 space-y-6">
+                <div class="card">
+                    <div class="card-header">
+                        <h2 class="font-bold text-slate-700 flex items-center gap-2">
+                            <i class="fa-solid fa-arrow-trend-up text-indigo-500"></i> 資產曲線 (Equity Curve)
+                        </h2>
+                        <div class="flex bg-slate-200 rounded-lg p-1 text-xs">
+                            <button v-for="range in ['3M', '6M', '1Y', 'ALL']" 
+                                    @click="filterTimeRange(range)" 
+                                    class="px-3 py-1 rounded-md transition font-medium"
+                                    :class="timeRange === range ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'">
+                                {{ range }}
+                            </button>
+                        </div>
+                    </div>
+                    <div class="card-body">
+                        <div class="h-72">
+                            <canvas id="equityChart"></canvas>
+                        </div>
+                    </div>
+                </div>
+                <div class="card">
+                    <div class="card-header">
+                        <h2 class="font-bold text-slate-700 flex items-center gap-2">
+                            <i class="fa-solid fa-chart-column text-indigo-500"></i> 月度損益 (Monthly P/L)
+                        </h2>
+                    </div>
+                    <div class="card-body">
+                        <div class="h-56">
+                            <canvas id="monthlyChart"></canvas>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <!-- Right: Allocation -->
+            <div class="space-y-6">
+                <div class="card h-full flex flex-col">
+                    <div class="card-header">
+                        <h2 class="font-bold text-slate-700 flex items-center gap-2">
+                            <i class="fa-solid fa-chart-pie text-indigo-500"></i> 部位配置 (Allocation)
+                        </h2>
+                    </div>
+                    <div class="card-body flex-grow flex flex-col justify-center">
+                        <div class="h-64 relative mb-6">
+                            <canvas id="allocationChart"></canvas>
+                        </div>
+                        <div class="bg-slate-50 rounded-lg p-4 border border-slate-200">
+                            <div class="text-xs font-bold text-slate-500 uppercase mb-3 flex items-center gap-2 border-b border-slate-200 pb-2">
+                                <i class="fa-solid fa-shield-halved"></i> 集中度檢查
+                            </div>
+                            <div class="space-y-4">
+                                <div v-for="item in concentrationStats" :key="item.label">
+                                    <div class="flex justify-between text-sm mb-1">
+                                        <span class="text-slate-600 font-medium">{{ item.label }}</span>
+                                        <span class="font-bold text-slate-800">{{ item.percent }}%</span>
+                                    </div>
+                                    <div class="w-full h-2 bg-slate-200 rounded-full overflow-hidden">
+                                        <div class="h-full rounded-full transition-all duration-1000 ease-out" 
+                                             :class="item.colorClass" 
+                                             :style="{ width: item.percent + '%' }"></div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- NEW: ROI Comparison Chart -->
+        <div class="card mb-6">
+            <div class="card-header">
+                <h2 class="font-bold text-slate-700 text-lg flex items-center gap-2">
+                    <i class="fa-solid fa-chart-bar text-indigo-500"></i> 持股未實現報酬率比較 (Unrealized ROI Comparison)
+                </h2>
+            </div>
+            <div class="card-body">
+                <div class="h-64">
+                    <canvas id="roiComparisonChart"></canvas>
+                </div>
+            </div>
+        </div>
+
+        <!-- 4. Trade Blotter -->
+        <div class="card">
+            <div class="card-header bg-white border-b border-slate-100">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 w-full">
+                    <h2 class="font-bold text-slate-700 text-lg flex items-center gap-2">
+                        <i class="fa-solid fa-list-check text-indigo-500"></i> 交易明細 (Trade Blotter)
+                    </h2>
+                    <!-- Filters -->
+                    <div class="flex flex-wrap gap-2">
+                        <div class="relative group">
+                            <select v-model="filterSymbol" class="appearance-none bg-slate-50 border border-slate-200 text-slate-700 text-sm rounded-lg focus:ring-indigo-500 focus:border-indigo-500 block pl-3 pr-8 py-2 cursor-pointer transition hover:bg-slate-100">
+                                <option value="">全部標的</option>
+                                <option v-for="s in uniqueSymbols" :value="s">{{ s }}</option>
+                            </select>
+                            <div class="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2 text-slate-400 group-hover:text-slate-600">
+                                <i class="fa-solid fa-chevron-down text-xs"></i>
+                            </div>
+                        </div>
+                        <div class="relative group">
+                            <select v-model="filterType" class="appearance-none bg-slate-50 border border-slate-200 text-slate-700 text-sm rounded-lg focus:ring-indigo-500 focus:border-indigo-500 block pl-3 pr-8 py-2 cursor-pointer transition hover:bg-slate-100">
+                                <option value="">所有類型</option>
+                                <option value="買進">買進</option>
+                                <option value="賣出">賣出</option>
+                            </select>
+                            <div class="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2 text-slate-400 group-hover:text-slate-600">
+                                <i class="fa-solid fa-chevron-down text-xs"></i>
+                            </div>
+                        </div>
+                        <button @click="sortTrades('date')" class="px-3 py-2 text-sm border rounded-lg hover:bg-slate-50 transition flex items-center gap-2 font-medium" :class="sortBy === 'date' ? 'border-indigo-500 text-indigo-600 bg-indigo-50' : 'border-slate-200 text-slate-600'">
+                            <i class="fa-solid fa-calendar-days"></i> 日期
+                        </button>
+                        <button @click="sortTrades('pl')" class="px-3 py-2 text-sm border rounded-lg hover:bg-slate-50 transition flex items-center gap-2 font-medium" :class="sortBy === 'pl' ? 'border-indigo-500 text-indigo-600 bg-indigo-50' : 'border-slate-200 text-slate-600'">
+                            <i class="fa-solid fa-arrow-down-up-across-line"></i> 損益
+                        </button>
+                    </div>
+                </div>
+            </div>
+            <div class="overflow-x-auto">
+                <table class="w-full text-sm text-left text-slate-500">
+                    <thead class="text-xs text-slate-500 uppercase bg-slate-50 border-b border-slate-200">
+                        <tr>
+                            <th scope="col" class="px-5 py-3 font-semibold tracking-wider">日期</th>
+                            <th scope="col" class="px-5 py-3 font-semibold tracking-wider">代號</th>
+                            <th scope="col" class="px-5 py-3 font-semibold tracking-wider">類型</th>
+                            <th scope="col" class="px-5 py-3 font-semibold tracking-wider text-right">股數</th>
+                            <th scope="col" class="px-5 py-3 font-semibold tracking-wider text-right">單價</th>
+                            <th scope="col" class="px-5 py-3 font-semibold tracking-wider text-right">總額</th>
+                            <th scope="col" class="px-5 py-3 font-semibold tracking-wider text-right">已實現盈虧</th>
+                            <th scope="col" class="px-5 py-3 font-semibold tracking-wider text-right">ROI %</th> 
+                            <th scope="col" class="px-5 py-3 font-semibold tracking-wider text-right">累積盈虧</th>
+                            <th scope="col" class="px-5 py-3 text-center w-10"></th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100 bg-white">
+                        <tr v-for="trade in paginatedTrades" :key="trade.id" 
+                            class="hover:bg-indigo-50/60 transition cursor-pointer group"
+                            @click="openDetail(trade.symbol)">
+                            <td class="px-5 py-3.5 font-medium text-slate-700 whitespace-nowrap">{{ trade.date }}</td>
+                            <td class="px-5 py-3.5">
+                                <span class="px-2.5 py-0.5 rounded text-xs font-bold border bg-white border-slate-200 text-slate-700 shadow-sm">{{ trade.symbol }}</span>
+                            </td>
+                            <td class="px-5 py-3.5">
+                                <span class="px-2 py-0.5 rounded text-[11px] font-bold uppercase tracking-wide" 
+                                      :class="trade.type === '買進' ? 'bg-indigo-100 text-indigo-700' : 'bg-amber-100 text-amber-700'">
+                                    {{ trade.type }}
+                                </span>
+                            </td>
+                            <td class="px-5 py-3.5 text-right font-mono text-slate-600">{{ trade.shares }}</td>
+                            <td class="px-5 py-3.5 text-right font-mono text-slate-600">{{ formatCurrency(trade.price) }}</td>
+                            <td class="px-5 py-3.5 text-right font-mono text-slate-400">{{ formatCurrency(trade.grossAmount) }}</td>
+                            <td class="px-5 py-3.5 text-right font-mono font-bold" :class="getPnLClass(trade.realizedPL)">
+                                {{ trade.type === '賣出' ? formatCurrency(trade.realizedPL) : '-' }}
+                            </td>
+                            <td class="px-5 py-3.5 text-right font-mono font-bold">
+                                <span v-if="trade.type === '賣出' && trade.avgCost > 0" :class="trade.realizedPL > 0 ? 'text-emerald-600' : 'text-rose-600'">
+                                    {{ ((trade.realizedPL / (trade.shares * trade.avgCost)) * 100).toFixed(1) }}%
+                                </span>
+                                <span v-else class="text-slate-300">-</span>
+                            </td>
+                            <td class="px-5 py-3.5 text-right font-mono text-slate-500">{{ formatCurrency(trade.cumulativePL) }}</td>
+                            <td class="px-5 py-3.5 text-center">
+                                <i class="fa-solid fa-chevron-right text-xs text-slate-300 group-hover:text-indigo-500 transition-transform group-hover:translate-x-1"></i>
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+            <div class="flex items-center justify-between p-4 border-t border-slate-100 bg-slate-50/50">
+                <span class="text-xs text-slate-500">
+                    顯示 {{ (currentPage - 1) * pageSize + 1 }} - {{ Math.min(currentPage * pageSize, filteredTrades.length) }} 筆 (共 {{ filteredTrades.length }} 筆)
+                </span>
+                <div class="flex gap-2">
+                    <button @click="prevPage" :disabled="currentPage === 1" class="px-3 py-1 text-sm bg-white border border-slate-200 rounded text-slate-600 hover:bg-slate-50 disabled:opacity-50 transition shadow-sm font-medium">上一頁</button>
+                    <button @click="nextPage" :disabled="currentPage * pageSize >= filteredTrades.length" class="px-3 py-1 text-sm bg-white border border-slate-200 rounded text-slate-600 hover:bg-slate-50 disabled:opacity-50 transition shadow-sm font-medium">下一頁</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 5. Analytics -->
+        <div class="card">
+             <div class="card-header">
+                <h2 class="font-bold text-slate-700 mb-0 flex items-center gap-2">
+                    <i class="fa-solid fa-magnifying-glass-chart text-indigo-500"></i> 行為分析 (Behavior Analytics)
+                </h2>
+             </div>
+             <div class="card-body">
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-8">
+                    <div>
+                        <h4 class="text-sm font-semibold text-slate-500 mb-4 text-center">單筆損益分佈 (P/L Histogram)</h4>
+                        <div class="h-52">
+                            <canvas id="plHistogram"></canvas>
+                        </div>
+                    </div>
+                    <div>
+                         <h4 class="text-sm font-semibold text-slate-500 mb-4 text-center">標的類型獲利貢獻</h4>
+                         <div class="h-52">
+                            <canvas id="categoryChart"></canvas>
+                        </div>
+                    </div>
+                 </div>
+             </div>
+        </div>
+
+    </main>
+
+    <!-- Stock Detail Modal (Updated) -->
+    <transition name="modal">
+        <div v-if="selectedSymbol" class="fixed inset-0 z-50 flex items-center justify-end bg-slate-900 bg-opacity-60 backdrop-blur-sm" @click.self="closeDetail">
+            <div class="bg-white h-full w-full md:w-[500px] shadow-2xl overflow-y-auto transform transition-transform duration-300 slide-in-right flex flex-col border-l border-slate-200">
+                
+                <!-- Modal Header -->
+                <div class="bg-slate-50/80 backdrop-blur px-6 py-5 border-b border-slate-200 flex justify-between items-start sticky top-0 z-10">
+                    <div>
+                        <h2 class="text-3xl font-bold text-slate-800 tracking-tight">{{ selectedSymbol }}</h2>
+                        <span class="inline-block mt-1 px-2 py-0.5 rounded text-xs font-bold uppercase tracking-wider bg-indigo-100 text-indigo-700">
+                            {{ getSymbolCategory(selectedSymbol) }}
+                        </span>
+                    </div>
+                    <button @click="closeDetail" class="text-slate-400 hover:text-rose-500 bg-white p-2 rounded-full shadow-sm hover:shadow transition border border-slate-100">
+                        <i class="fa-solid fa-times text-lg"></i>
+                    </button>
+                </div>
+
+                <div class="p-6 space-y-8 flex-grow bg-slate-50/30">
+                    <!-- Detail Stats Cards -->
+                    <div class="grid grid-cols-2 gap-4">
+                        <!-- Holding -->
+                        <div class="p-4 bg-white rounded-xl border border-slate-200 shadow-sm">
+                            <div class="stat-label">目前持股</div>
+                            <div class="text-xl font-bold text-slate-800 mt-1">{{ formatNumber(symbolStats.currentShares) }} <span class="text-sm font-normal text-slate-400">股</span></div>
+                        </div>
+                        
+                        <!-- Market Price -->
+                        <div class="p-4 bg-white rounded-xl border border-slate-200 shadow-sm relative overflow-hidden">
+                            <div class="stat-label flex items-center gap-1">
+                                當前市價 (Market) 
+                                <span v-if="symbolStats.isRealtime" class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" title="Realtime Data"></span>
+                            </div>
+                            <div class="text-xl font-bold text-slate-800 mt-1">{{ formatPrice(symbolStats.marketPrice) }}</div>
+                        </div>
+
+                        <!-- Cost Basis & Unrealized ROI/PL (Updated structure) -->
+                        <div class="p-4 bg-white rounded-xl border border-slate-200 shadow-sm col-span-2 flex justify-between items-start">
+                            <div>
+                                <div class="stat-label">平均成本 (Avg Cost)</div>
+                                <div class="text-lg font-bold text-slate-700 mt-1">{{ formatCurrency(symbolStats.avgCost) }}</div>
+                            </div>
+                             <div class="text-right flex flex-col items-end">
+                                <div class="stat-label">未實現報酬率 (ROI)</div>
+                                <div class="text-lg font-bold mt-1" :class="symbolStats.roi >= 0 ? 'text-emerald-600' : 'text-rose-600'">
+                                    {{ symbolStats.roi > -999 ? symbolStats.roi + '%' : '-' }}
+                                </div>
+                                <!-- Unrealized P/L Badge -->
+                                <div v-if="symbolStats.currentShares > 0" class="mt-1 text-xs font-bold px-2 py-0.5 rounded" 
+                                     :class="symbolStats.unrealizedPL >= 0 ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'">
+                                    未實現: {{ formatCurrency(symbolStats.unrealizedPL) }}
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <!-- Realized P/L -->
+                        <div class="p-4 bg-white rounded-xl border border-slate-200 shadow-sm col-span-2 flex justify-between items-center relative overflow-hidden">
+                            <div class="relative z-10">
+                                <div class="stat-label">該股累積已實現損益</div>
+                                <div class="text-2xl font-bold mt-1" :class="symbolStats.totalRealizedPL >= 0 ? 'text-emerald-600' : 'text-rose-600'">
+                                    {{ formatCurrency(symbolStats.totalRealizedPL) }}
+                                </div>
+                            </div>
+                            <div class="absolute right-4 bottom-[-10px] text-6xl opacity-10" :class="symbolStats.totalRealizedPL >= 0 ? 'text-emerald-500' : 'text-rose-500'">
+                                <i class="fa-solid fa-sack-dollar"></i>
+                            </div>
+                        </div>
+
+                        <!-- Lifetime Total ROI -->
+                        <div class="p-4 bg-white rounded-xl border border-slate-200 shadow-sm col-span-2 flex justify-between items-center relative overflow-hidden">
+                             <div class="relative z-10 w-full">
+                                <div class="stat-label">歷史總報酬率 (Lifetime ROI)</div>
+                                <div class="flex justify-between items-end">
+                                    <div class="text-2xl font-bold mt-1" :class="symbolStats.lifetimeROI >= 0 ? 'text-emerald-600' : 'text-rose-600'">
+                                        {{ symbolStats.lifetimeROI }}%
+                                    </div>
+                                    <div class="text-xs text-slate-400 mb-1">
+                                        (Realized + Unrealized) / Total Invested
+                                    </div>
+                                </div>
+                             </div>
+                        </div>
+                    </div>
+
+                    <!-- Mini Chart -->
+                    <div>
+                        <h4 class="text-sm font-bold text-slate-700 mb-3 pl-2 border-l-4 border-indigo-500">歷史交易點位</h4>
+                        <div class="h-48 bg-white rounded-xl border border-slate-200 p-2 shadow-sm">
+                            <canvas id="symbolDetailChart"></canvas>
+                        </div>
+                    </div>
+
+                    <!-- History List -->
+                    <div>
+                        <h4 class="text-sm font-bold text-slate-700 mb-3 pl-2 border-l-4 border-indigo-500">交易歷史流水帳</h4>
+                        <div class="space-y-4 relative">
+                            <!-- Vertical Line -->
+                            <div class="absolute left-[19px] top-2 bottom-2 w-0.5 bg-slate-200"></div>
+
+                            <div v-for="t in symbolStats.history" :key="t.id" class="relative pl-12 group">
+                                <!-- Dot -->
+                                <div class="absolute left-[15px] top-3.5 w-2.5 h-2.5 rounded-full border-2 border-white shadow-sm z-10 transition-transform group-hover:scale-125"
+                                     :class="t.type==='買進' ? 'bg-indigo-500' : 'bg-amber-500'"></div>
+                                
+                                <div class="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm flex justify-between items-center transition hover:shadow-md hover:border-indigo-200">
+                                    <div>
+                                        <div class="text-xs text-slate-400 font-medium mb-0.5 flex items-center gap-2">
+                                            {{ t.date }}
+                                            <span class="w-1 h-1 rounded-full bg-slate-300"></span>
+                                            {{ t.type }}
+                                        </div>
+                                        <div class="text-sm font-bold text-slate-700">
+                                            {{ t.shares }} <span class="text-xs font-normal text-slate-500">股</span>
+                                        </div>
+                                    </div>
+                                    <div class="text-right">
+                                        <div class="text-xs text-slate-400 font-mono">@ {{ t.price }}</div>
+                                        <div v-if="t.type==='賣出'" class="font-bold text-sm font-mono" :class="getPnLClass(t.realizedPL)">
+                                            {{ t.realizedPL > 0 ? '+' : '' }}{{ formatNumber(t.realizedPL) }}
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+            </div>
+        </div>
+    </transition>
+
+</div>
+
+<script>
+    const { createApp, ref, computed, onMounted } = Vue;
+
+    // ★ 你的 GAS Web App JSON API
+    const GAS_API_URL = 'https://script.google.com/macros/s/AKfycbxNOSJXBJrKtt2wk4p-C738Ppo4AGD1fJldTyiqxcxidAXNQKrAFBMOOrz_uX7frbE8/exec';
+
+    const MOCK_CSV_DATA = `日期,股票代號,買賣類型,股數,單價,交易總額,手續費,SEC費用,實際支出_收入,持有總股數,每股持有成本,當前成本總額,已實現盈虧,累積盈虧,
+2023-07-06,VGLT,買進,25,61.47,1536.75,0,0,1536.75,25,0,0,0,0,
+2023-07-07,TSLA,買進,12,279.44,3353.28,0,0,3353.28,12,0,0,0,0,
+2023-08-09,TSLA,買進,5,243,1215,0,0,1215,17,0,0,0,0,
+2023-11-15,TSLA,賣出,5,250,1250,0,0,-1250,12,243,0,35,35,
+2024-01-10,NVDA,買進,10,480,4800,0,0,4800,10,480,4800,0,35,
+2024-02-20,NVDA,賣出,5,700,3500,0,0,-3500,5,480,2400,1100,1135,
+2024-03-01,TSLL,買進,100,10,1000,0,0,1000,100,10,1000,0,1135,
+2024-05-15,TSLL,賣出,100,14,1400,0,0,-1400,0,0,0,400,1535,
+2024-06-01,GOOG,買進,20,150,3000,0,0,3000,20,150,3000,0,1535,
+2024-11-20,TSLL,買進,500,16,8000,0,0,8000,500,16,8000,0,1535,
+2024-11-21,NVDA,買進,2,178.38,356.76,0,0,356.76,7,0,0,0,1535,
+2024-11-21,PYPL,買進,30,59.27,1778.1,0,0,1778.1,30,0,0,0,1535,
+2025-02-01,TSLA,賣出,12,400,4800,0,0,-4800,0,0,0,1500,3035,
+2025-07-01,TSLL,賣出,200,25,5000,0,0,-5000,300,16,4800,1800,4835,
+2025-11-15,TSLL,賣出,100,30,3000,0,0,-3000,200,16,3200,1400,6235`;
+
+    createApp({
+        setup() {
+            // State
+            const rawTrades = ref([]);
+            const showSettings = ref(false);
+            const googleSheetUrl = ref(''); 
+            const dataSourceType = ref('Initialize');
+            const timeRange = ref('ALL');
+            const filterSymbol = ref('');
+            const filterType = ref('');
+            const sortBy = ref('date'); 
+            const selectedSymbol = ref(null);
+            
+            // Market Sentiment State
+            const sentiment = ref({
+                cnn: 20,           // Default Mock
+                vix: 15,        
+                naaim: 60,        
+                nasdaqDev: 5  
+            });
+            
+            // Realtime Price Map (From Index Sheet or GAS)
+            const realtimePrices = ref({});
+            
+            // Cash from backend (Index!A46 or GAS account)
+            const cashBalance = ref(0);
+
+            // Bubble Data
+            const bubbleRaw = ref({
+                spyPrice: null,
+                spyMA200: null,
+                spy12mReturn: null,
+                putCall: null,
+                us10y: null
+            });
+
+            // Account Performance Data (from GAS)
+            const account = ref({
+                totalContribution: 0,
+                totalAssets: 0,
+                roi: 0,
+                irr: null
+            });
+
+            // Pagination
+            const currentPage = ref(1);
+            const pageSize = 10;
+
+            let chartInstances = {};
+
+            // --- Helpers ---
+            const normalizeDate = (dateStr) => {
+                if (!dateStr) return null;
+                const d = new Date(dateStr);
+                if (isNaN(d.getTime())) return dateStr;
+                const y = d.getFullYear();
+                const m = String(d.getMonth() + 1).padStart(2, '0');
+                const day = String(d.getDate()).padStart(2, '0');
+                return `${y}-${m}-${day}`;
+            };
+
+            const parseCSV = (csvString) => {
+                Papa.parse(csvString, {
+                    header: true,
+                    skipEmptyLines: true,
+                    complete: (results) => {
+                        rawTrades.value = results.data.map((row, index) => {
+                            const parseNum = (val) => {
+                                if (!val) return 0;
+                                return parseFloat(val.toString().replace(/,/g, '')) || 0;
+                            };
+
+                            return {
+                                id: index,
+                                date: normalizeDate(row['日期']), 
+                                symbol: row['股票代號'],
+                                type: row['買賣類型'],
+                                shares: parseNum(row['股數']),
+                                price: parseNum(row['單價']),
+                                grossAmount: parseNum(row['交易總額']),
+                                realizedPL: parseNum(row['已實現盈虧']),
+                                cumulativePL: parseNum(row['累積盈虧']),
+                                totalHoldings: parseNum(row['持有總股數']),
+                                avgCost: parseNum(row['每股持有成本'])
+                            };
+                        }).filter(r => r.date);
+
+                        updateAllCharts();
+                    }
+                });
+            };
+
+            const parseSentiment = (sentData) => {
+                if (sentData && Object.keys(sentData).length > 0) {
+                    if(sentData['CNN']) sentiment.value.cnn = parseFloat(sentData['CNN']);
+                    if(sentData['VIX']) sentiment.value.vix = parseFloat(sentData['VIX']);
+                    if(sentData['NAAIM']) sentiment.value.naaim = parseFloat(sentData['NAAIM']);
+                    if(sentData['QQQ_Price'] && sentData['QQQ_MA200']) {
+                         const price = parseFloat(sentData['QQQ_Price']);
+                         const ma = parseFloat(sentData['QQQ_MA200']);
+                         const dev = ((price - ma) / ma) * 100;
+                         sentiment.value.nasdaqDev = dev.toFixed(1);
+                    }
+                }
+            };
+
+            // --- 核心：載入資料 ---
+            const loadData = async (url) => {
+                // 有指定 CSV 連結時，走 CSV 模式
+                if (url) {
+                    try {
+                        const response = await fetch(url);
+                        const text = await response.text();
+                        dataSourceType.value = 'CSV Link';
+                        parseCSV(text);
+                        showSettings.value = false;
+                    } catch (e) {
+                        console.error(e);
+                        alert("Error loading CSV");
+                        dataSourceType.value = 'Error';
+                    }
+                    return;
+                }
+
+                // 預設：用 GAS API
+                try {
+                    dataSourceType.value = 'GAS API';
+                    console.log("Fetching from GAS API:", GAS_API_URL);
+                    
+                    const res = await fetch(GAS_API_URL);
+                    if (!res.ok) throw new Error('GAS API error: ' + res.status);
+                    const response = await res.json();
+
+                    // 後端 getDashboardData() 回傳結構：
+                    // { trades: CSV, sentiment: {...}, prices: {...}, cash, bubble: {...}, account: {...} }
+                    parseCSV(response.trades);
+                    parseSentiment(response.sentiment);
+
+                    if (response.prices) realtimePrices.value = response.prices;
+                    if (response.bubble) bubbleRaw.value = response.bubble;
+                    if (response.cash !== undefined) {
+                        cashBalance.value = parseFloat(response.cash);
+                    }
+
+                    if (response.account) {
+                        account.value.totalContribution = response.account.totalContribution || 0;
+                        account.value.totalAssets = response.account.totalAssets || 0;
+                        account.value.roi = response.account.roi || 0;
+                        account.value.irr = (response.account.irr !== null && !isNaN(response.account.irr))
+                                            ? response.account.irr
+                                            : null;
+                    }
+                } catch (e) {
+                    console.error("GAS API Error, fallback to DEMO:", e);
+
+                    // fallback：Demo 模式
+                    dataSourceType.value = 'DEMO';
+                    parseCSV(MOCK_CSV_DATA);
+                    realtimePrices.value = {'TSLA': 400.5, 'NVDA': 140.2, 'TSLL': 20.8, 'GOOG': 180.3};
+                    cashBalance.value = 5000;
+                    bubbleRaw.value = {
+                        spyPrice: 520,
+                        spyMA200: 480,
+                        spy12mReturn: 0.22,
+                        putCall: 0.75,
+                        us10y: 4.3
+                    };
+                    account.value = {
+                        totalContribution: 20000,
+                        totalAssets: 25500,
+                        roi: 0.275,
+                        irr: 0.182
+                    };
+                }
+            };
+
+            const fetchData = (url) => {
+                loadData(url);
+            };
+
+            // --- Computed Properties ---
+            const dataSourceColor = computed(() => {
+                if (dataSourceType.value === 'GAS API') return 'bg-emerald-500';
+                if (dataSourceType.value === 'DEMO') return 'bg-amber-500';
+                return 'bg-blue-500';
+            });
+
+            const kpi = computed(() => {
+                const data = rawTrades.value;
+                if (!data.length) return {
+                    totalPL: 0,
+                    currentCapital: 0,
+                    totalAssets: account.value.totalAssets || 0,
+                    cashBalance: cashBalance.value || 0,
+                    cashRatio: 0,
+                    portfolioROI: 0,
+                    activeSymbols: 0,
+                    totalShares: 0,
+                    winRate: 0,
+                    winningTrades: 0,
+                    totalSellTrades: 0,
+                    ytdPL: 0
+                };
+
+                const totalPL = data.reduce((sum, t) => sum + t.realizedPL, 0);
+
+                const latestStatus = {};
+                data.forEach(t => { latestStatus[t.symbol] = t; });
+
+                let currentStockValue = 0;
+                let activeSymbols = 0;
+                let totalShares = 0;
+                let totalStockCost = 0;
+                let totalUnrealizedPL = 0;
+
+                Object.values(latestStatus).forEach(t => {
+                    if (t.totalHoldings > 0) {
+                        const price = realtimePrices.value[t.symbol] || t.price;
+                        currentStockValue += t.totalHoldings * price; 
+                        totalStockCost += t.totalHoldings * t.avgCost;
+                        activeSymbols++;
+                        totalShares += t.totalHoldings;
+                    }
+                });
+                
+                const totalAssets = currentStockValue + cashBalance.value;
+                const cashRatio = totalAssets > 0 ? Math.round((cashBalance.value / totalAssets) * 100) : 0;
+
+                totalUnrealizedPL = currentStockValue - totalStockCost;
+                const portfolioROI = totalStockCost > 0 ? ((totalUnrealizedPL / totalStockCost) * 100).toFixed(1) : 0;
+
+                const sellTrades = data.filter(t => t.type === '賣出');
+                const winningTrades = sellTrades.filter(t => t.realizedPL > 0).length;
+                const winRate = sellTrades.length ? Math.round((winningTrades / sellTrades.length) * 100) : 0;
+
+                const maxYear = data.length ? new Date(data[data.length-1].date).getFullYear() : new Date().getFullYear();
+                const ytdPL = data
+                    .filter(t => new Date(t.date).getFullYear() === maxYear)
+                    .reduce((sum, t) => sum + t.realizedPL, 0);
+
+                return { 
+                    totalPL, 
+                    currentCapital: currentStockValue,
+                    totalAssets,
+                    cashBalance: cashBalance.value,
+                    cashRatio,
+                    portfolioROI,
+                    activeSymbols, 
+                    totalShares, 
+                    winRate, 
+                    winningTrades, 
+                    totalSellTrades: sellTrades.length, 
+                    ytdPL 
+                };
+            });
+
+            const uniqueSymbols = computed(() => [...new Set(rawTrades.value.map(t => t.symbol))].sort());
+
+            const filteredTrades = computed(() => {
+                let res = rawTrades.value;
+                if (filterSymbol.value) res = res.filter(t => t.symbol === filterSymbol.value);
+                if (filterType.value) res = res.filter(t => t.type === filterType.value);
+                
+                if (sortBy.value === 'pl') {
+                    res = [...res].sort((a, b) => Math.abs(b.realizedPL) - Math.abs(a.realizedPL));
+                } else {
+                    res = [...res].sort((a, b) => new Date(b.date) - new Date(a.date));
+                }
+                return res;
+            });
+
+            const paginatedTrades = computed(() => {
+                const start = (currentPage.value - 1) * pageSize;
+                return filteredTrades.value.slice(start, start + pageSize);
+            });
+
+            const concentrationStats = computed(() => {
+                const data = rawTrades.value;
+                const latestStatus = {};
+                data.forEach(t => latestStatus[t.symbol] = t);
+
+                let portfolio = [];
+                let totalValue = 0;
+
+                Object.values(latestStatus).forEach(t => {
+                    if (t.totalHoldings > 0) {
+                        const price = realtimePrices.value[t.symbol] || t.price;
+                        const val = t.totalHoldings * price; 
+                        totalValue += val;
+                        let group = 'Other';
+                        if (['TSLA', 'TSLL', 'TSDD'].includes(t.symbol)) group = 'Tesla Complex';
+                        else if (['NVDA', 'GOOG', 'AAPL', 'MSFT'].includes(t.symbol)) group = 'Big Tech';
+                        else if (['SQQQ', 'TQQQ', 'SOXL'].includes(t.symbol)) group = 'Leverage ETF';
+                        
+                        portfolio.push({ symbol: t.symbol, value: val, group });
+                    }
+                });
+
+                if (totalValue === 0) return [];
+
+                const teslaVal = portfolio.filter(p => p.group === 'Tesla Complex').reduce((s, p) => s + p.value, 0);
+                portfolio.sort((a, b) => b.value - a.value);
+                const top1 = portfolio[0];
+                const top3Val = portfolio.slice(0, 3).reduce((s, p) => s + p.value, 0);
+
+                return [
+                    { label: 'Tesla Complex (TSLA/TSLL)', percent: Math.round((teslaVal / totalValue) * 100), colorClass: 'bg-rose-500' },
+                    { label: `Top 1: ${top1.symbol}`, percent: Math.round((top1.value / totalValue) * 100), colorClass: 'bg-indigo-500' },
+                    { label: 'Top 3 Holdings', percent: Math.round((top3Val / totalValue) * 100), colorClass: 'bg-blue-400' }
+                ];
+            });
+
+            const symbolStats = computed(() => {
+                if (!selectedSymbol.value) return {};
+                const history = rawTrades.value
+                    .filter(t => t.symbol === selectedSymbol.value)
+                    .sort((a, b) => new Date(a.date) - new Date(b.date));
+                
+                const last = history[history.length - 1];
+                const totalRealizedPL = history.reduce((sum, t) => sum + t.realizedPL, 0);
+                
+                const currentPrice = realtimePrices.value[selectedSymbol.value] || last.price;
+                const isRealtime = !!realtimePrices.value[selectedSymbol.value];
+
+                const unrealizedPL = last.totalHoldings > 0 ? (currentPrice - last.avgCost) * last.totalHoldings : 0;
+                
+                const roi = last.totalHoldings > 0 && last.avgCost > 0 
+                            ? ((currentPrice - last.avgCost) / last.avgCost * 100).toFixed(1) 
+                            : -999;
+
+                const buyTrades = history.filter(t => ['買進', 'Buy', 'Long'].some(k => t.type.includes(k)));
+                const totalBuyCost = buyTrades.reduce((sum, t) => sum + t.grossAmount, 0);
+                
+                const lifetimeTotalProfit = totalRealizedPL + unrealizedPL;
+                
+                const lifetimeROI = totalBuyCost > 0 
+                                    ? ((lifetimeTotalProfit / totalBuyCost) * 100).toFixed(1) 
+                                    : 0;
+
+                return {
+                    currentShares: last.totalHoldings,
+                    avgCost: last.avgCost, 
+                    lastPrice: last.price, 
+                    marketPrice: currentPrice,
+                    isRealtime,
+                    totalRealizedPL,
+                    unrealizedPL,
+                    roi, 
+                    lifetimeROI, 
+                    history: history.reverse()
+                };
+            });
+
+            // --- Bubble Score Logic ---
+            const clamp = (val, min, max) => Math.min(Math.max(val, min), max);
+            const normalize = (val, min, max) => {
+                const v = clamp(val, min, max);
+                return ((v - min) / (max - min)) * 100;
+            };
+
+            const indicatorScores = computed(() => {
+                const b = bubbleRaw.value;
+                if (!b.spyPrice || !b.spyMA200) {
+                    return { spyDevScore: 0, spyRetScore: 0, pcScore: 0, y10Score: 0 };
+                }
+                const dev = (b.spyPrice - b.spyMA200) / b.spyMA200 * 100; 
+                const spyDevScore = normalize(dev, -10, 30);
+                const ret = b.spy12mReturn * 100;
+                const spyRetScore = normalize(ret, -20, 40);
+                const pc = b.putCall;
+                const pcScore = 100 - normalize(pc, 0.5, 1.2);
+                const y10 = b.us10y;
+                const y10Score = 100 - normalize(y10, 0, 8);
+                return { spyDevScore, spyRetScore, pcScore, y10Score };
+            });
+
+            const bubbleScore = computed(() => {
+                const s = indicatorScores.value;
+                const score = 0.3 * s.spyDevScore + 0.3 * s.spyRetScore + 0.2 * s.pcScore + 0.2 * s.y10Score;
+                return Math.round(score);
+            });
+
+            const bubbleLevelText = computed(() => {
+                const s = bubbleScore.value;
+                if (s < 40) return '偏冷 / 估值合理';
+                if (s < 65) return '正常';
+                if (s < 80) return '過熱警戒';
+                return '高風險泡沫區';
+            });
+
+            const bubbleLevelClass = computed(() => {
+                const s = bubbleScore.value;
+                if (s < 40) return 'text-emerald-600';
+                if (s < 65) return 'text-blue-600';
+                if (s < 80) return 'text-amber-600';
+                return 'text-rose-600';
+            });
+
+            // --- Sentiment Logic ---
+            const getSentimentColor = (val, type) => {
+                if (type === 'cnn') return val < 25 ? 'border-l-rose-500' : (val > 75 ? 'border-l-emerald-500' : 'border-l-indigo-400');
+                if (type === 'vix') return val > 20 ? 'border-l-rose-500' : 'border-l-emerald-500';
+                return 'border-l-slate-300';
+            };
+            const getSentimentBgColor = (val, type) => {
+                if (type === 'cnn') return val < 25 ? 'bg-rose-500' : (val > 75 ? 'bg-emerald-500' : 'bg-indigo-400');
+                return 'bg-slate-300';
+            };
+            const getSentimentTextColor = (val, type) => {
+                if (type === 'cnn') return val < 25 ? 'text-rose-600' : (val > 75 ? 'text-emerald-600' : 'text-indigo-600');
+                return 'text-slate-500';
+            };
+            const getSentimentText = (val, type) => {
+                if (type === 'cnn') return val < 25 ? '極度恐懼 (<25)' : (val > 75 ? '極度貪婪 (>75)' : '中性/貪婪');
+                return '';
+            };
+
+            // --- Chart Rendering ---
+            const renderCharts = () => {
+                const data = rawTrades.value;
+                if(!data.length) return;
+
+                // 1. Equity Curve
+                const equityCtx = document.getElementById('equityChart').getContext('2d');
+                let chartData = data;
+                if (timeRange.value !== 'ALL') {
+                    const cutoff = new Date();
+                    if(timeRange.value === '3M') cutoff.setMonth(cutoff.getMonth() - 3);
+                    if(timeRange.value === '6M') cutoff.setMonth(cutoff.getMonth() - 6);
+                    if(timeRange.value === '1Y') cutoff.setFullYear(cutoff.getFullYear() - 1);
+                    chartData = data.filter(t => new Date(t.date) >= cutoff);
+                }
+                
+                const dailyPL = {};
+                chartData.forEach(t => dailyPL[t.date] = t.cumulativePL);
+                const dates = Object.keys(dailyPL).sort();
+                const values = dates.map(d => dailyPL[d]);
+
+                let gradient = equityCtx.createLinearGradient(0, 0, 0, 400);
+                gradient.addColorStop(0, 'rgba(99, 102, 241, 0.2)');
+                gradient.addColorStop(1, 'rgba(99, 102, 241, 0)');
+
+                if(chartInstances.equity) chartInstances.equity.destroy();
+                chartInstances.equity = new Chart(equityCtx, {
+                    type: 'line',
+                    data: {
+                        labels: dates,
+                        datasets: [{
+                            label: '累積盈虧',
+                            data: values,
+                            borderColor: '#6366f1', 
+                            backgroundColor: gradient,
+                            borderWidth: 2,
+                            pointRadius: 0,
+                            pointHoverRadius: 6,
+                            fill: true,
+                            tension: 0.4
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        interaction: { mode: 'index', intersect: false },
+                        plugins: { 
+                            legend: { display: false }, 
+                            tooltip: { backgroundColor: '#1e293b', padding: 10 } 
+                        },
+                        scales: { 
+                            x: { display: false }, 
+                            y: { 
+                                grid: { color: '#f1f5f9', borderDash: [5, 5] },
+                                ticks: { callback: (val) => formatCurrency(val), font: {family: "'Segoe UI', sans-serif", size: 10} }
+                            } 
+                        }
+                    }
+                });
+
+                // 2. Monthly P/L
+                const monthlyCtx = document.getElementById('monthlyChart').getContext('2d');
+                const monthMap = {};
+                data.forEach(t => {
+                    const d = new Date(t.date);
+                    if (!isNaN(d.getTime())) {
+                        const y = d.getFullYear();
+                        const m = String(d.getMonth() + 1).padStart(2, '0');
+                        const key = `${y}-${m}`;
+                        monthMap[key] = (monthMap[key] || 0) + t.realizedPL;
+                    }
+                });
+                const months = Object.keys(monthMap).sort();
+                const monthValues = months.map(m => monthMap[m]);
+                const bgColors = monthValues.map(v => v >= 0 ? '#10b981' : '#f43f5e');
+
+                if(chartInstances.monthly) chartInstances.monthly.destroy();
+                chartInstances.monthly = new Chart(monthlyCtx, {
+                    type: 'bar',
+                    data: {
+                        labels: months,
+                        datasets: [{
+                            label: '月度損益',
+                            data: monthValues,
+                            backgroundColor: bgColors,
+                            borderRadius: 4,
+                            barPercentage: 0.6
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: { legend: { display: false }, tooltip: { backgroundColor: '#1e293b', padding: 10 } },
+                        scales: { 
+                            y: { grid: { display: true, color: '#f1f5f9' }, ticks: { callback: (val) => formatCurrency(val), font: {size: 10} } },
+                            x: { grid: { display: false } }
+                        }
+                    }
+                });
+
+                // 3. Allocation
+                const allocCtx = document.getElementById('allocationChart').getContext('2d');
+                const latestStatus = {};
+                data.forEach(t => latestStatus[t.symbol] = t);
+                
+                const labels = [];
+                const dData = [];
+                const colors = [];
+                const baseColors = ['#3b82f6', '#8b5cf6', '#ec4899', '#f97316', '#06b6d4', '#84cc16', '#64748b', '#d946ef'];
+                let colorIdx = 0;
+
+                Object.values(latestStatus).forEach(t => {
+                    if(t.totalHoldings > 0) {
+                        labels.push(t.symbol);
+                        const price = realtimePrices.value[t.symbol] || t.price;
+                        dData.push(t.totalHoldings * price);
+                        
+                        let c;
+                        if(['TSLA','TSLL','TSDD'].includes(t.symbol)) c = '#e11d48';
+                        else if(['NVDA','NVDL'].includes(t.symbol)) c = '#76b900';
+                        else if(['GOOG','GOOGL'].includes(t.symbol)) c = '#4285F4';
+                        else if(['AAPL'].includes(t.symbol)) c = '#5E5CE6';
+                        else if(['MSFT'].includes(t.symbol)) c = '#F25022';
+                        else if(['AMZN'].includes(t.symbol)) c = '#FF9900';
+                        else {
+                            c = baseColors[colorIdx % baseColors.length];
+                            colorIdx++;
+                        }
+                        colors.push(c);
+                    }
+                });
+
+                if(chartInstances.alloc) chartInstances.alloc.destroy();
+                chartInstances.alloc = new Chart(allocCtx, {
+                    type: 'doughnut',
+                    data: {
+                        labels: labels,
+                        datasets: [{
+                            data: dData,
+                            backgroundColor: colors,
+                            borderWidth: 0,
+                            hoverOffset: 10
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        cutout: '75%',
+                        plugins: { legend: { position: 'right', labels: { boxWidth: 8, padding: 15, font: {size: 11} } } }
+                    }
+                });
+
+                // 4. Histogram
+                const histCtx = document.getElementById('plHistogram').getContext('2d');
+                const realizedTrades = data.filter(t => t.realizedPL !== 0 || ['賣出', 'Sell', 'Short'].some(k => t.type.includes(k)));
+                const bins = { '大賠 (<-1k)': 0, '小賠 (-1k~0)': 0, '小賺 (0~1k)': 0, '大賺 (>1k)': 0 };
+                realizedTrades.forEach(t => {
+                    if(t.realizedPL < -1000) bins['大賠 (<-1k)']++;
+                    else if(t.realizedPL < 0) bins['小賠 (-1k~0)']++;
+                    else if(t.realizedPL < 1000) bins['小賺 (0~1k)']++;
+                    else bins['大賺 (>1k)']++;
+                });
+
+                if(chartInstances.hist) chartInstances.hist.destroy();
+                chartInstances.hist = new Chart(histCtx, {
+                    type: 'bar',
+                    data: {
+                        labels: Object.keys(bins),
+                        datasets: [{
+                            label: '筆數',
+                            data: Object.values(bins),
+                            backgroundColor: ['#e11d48', '#fca5a5', '#6ee7b7', '#059669'],
+                            borderRadius: 4
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: { legend: { display: false } },
+                        scales: { y: { grid: {display: false} }, x: { grid: {display: false}, ticks: {font: {size: 10}} } }
+                    }
+                });
+
+                // 5. Category
+                const catCtx = document.getElementById('categoryChart').getContext('2d');
+                const catProfit = { 'Tesla Complex': 0, 'Others': 0 };
+                realizedTrades.forEach(t => {
+                    if (['TSLA','TSLL'].includes(t.symbol)) catProfit['Tesla Complex'] += t.realizedPL;
+                    else catProfit['Others'] += t.realizedPL;
+                });
+
+                if (chartInstances.cat) chartInstances.cat.destroy();
+                chartInstances.cat = new Chart(catCtx, {
+                    type: 'bar',
+                    data: {
+                        labels: Object.keys(catProfit),
+                        datasets: [{
+                            label: '總獲利',
+                            data: Object.values(catProfit),
+                            backgroundColor: ['#e11d48', '#6366f1'],
+                            borderRadius: 4
+                        }]
+                    },
+                    options: {
+                        indexAxis: 'y',
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: { legend: { display: false } },
+                        scales: {
+                            x: { grid: { display: true, color: '#f1f5f9' }, ticks: { callback: (val) => '$' + Number(val).toLocaleString() } },
+                            y: { grid: { display: false } }
+                        }
+                    }
+                });
+
+                // 6. ROI Comparison Chart
+                const roiCtx = document.getElementById('roiComparisonChart').getContext('2d');
+                const currentHoldings = [];
+                Object.values(latestStatus).forEach(t => {
+                    if (t.totalHoldings > 0) {
+                        const price = realtimePrices.value[t.symbol] || t.price;
+                        const cost = t.avgCost > 0 ? t.avgCost : price; 
+                        const roi = ((price - cost) / cost) * 100;
+                        currentHoldings.push({ symbol: t.symbol, roi: roi });
+                    }
+                });
+
+                currentHoldings.sort((a, b) => b.roi - a.roi);
+
+                if (chartInstances.roiComparison) chartInstances.roiComparison.destroy();
+
+                chartInstances.roiComparison = new Chart(roiCtx, {
+                    type: 'bar',
+                    data: {
+                        labels: currentHoldings.map(h => h.symbol),
+                        datasets: [{
+                            label: '未實現 ROI %',
+                            data: currentHoldings.map(h => h.roi),
+                            backgroundColor: currentHoldings.map(h => h.roi >= 0 ? '#10b981' : '#f43f5e'),
+                            borderRadius: 4
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: { legend: { display: false } },
+                        scales: {
+                            y: { 
+                                grid: { display: true, color: '#f1f5f9' },
+                                ticks: { callback: (val) => val.toFixed(1) + '%' } 
+                            },
+                            x: { grid: { display: false } }
+                        }
+                    }
+                });
+            };
+
+            const renderDetailChart = () => {
+                if(!selectedSymbol.value) return;
+                const canvas = document.getElementById('symbolDetailChart');
+                if(!canvas) return;
+                const ctx = canvas.getContext('2d');
+                const history = rawTrades.value.filter(t => t.symbol === selectedSymbol.value);
+                if(chartInstances.detail) chartInstances.detail.destroy();
+                chartInstances.detail = new Chart(ctx, {
+                    type: 'line',
+                    data: {
+                        labels: history.map(t => t.date),
+                        datasets: [{
+                            label: '成交價',
+                            data: history.map(t => t.price),
+                            borderColor: '#6366f1',
+                            borderWidth: 2,
+                            pointBackgroundColor: history.map(t => t.type === '買進' ? '#6366f1' : '#f59e0b'),
+                            pointRadius: 4,
+                            tension: 0.3
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        scales: { x: { display: false }, y: { display: true, grid: {color: '#f8fafc'} } },
+                        plugins: { legend: { display: false } }
+                    }
+                });
+            };
+
+            const updateAllCharts = () => { setTimeout(renderCharts, 100); };
+
+            const toggleSettings = () => showSettings.value = !showSettings.value;
+            const filterTimeRange = (range) => { timeRange.value = range; updateAllCharts(); };
+            const sortTrades = (key) => sortBy.value = key;
+            const prevPage = () => { if(currentPage.value > 1) currentPage.value--; };
+            const nextPage = () => { if(currentPage.value * pageSize < filteredTrades.value.length) currentPage.value++; };
+
+            const openDetail = (symbol) => {
+                selectedSymbol.value = symbol;
+                setTimeout(renderDetailChart, 200);
+            };
+            const closeDetail = () => { selectedSymbol.value = null; };
+
+            const formatCurrency = (val) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(val);
+            const formatPrice = (val) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(val);
+            const formatNumber = (val) => new Intl.NumberFormat('en-US').format(val);
+            const getPnLClass = (val) => val > 0 ? 'text-emerald-600' : (val < 0 ? 'text-rose-600' : 'text-slate-400');
+            const getSymbolCategory = (s) => {
+                if(['TSLA','TSLL'].includes(s)) return 'Tesla Complex';
+                if(['NVDA','GOOG','MSFT'].includes(s)) return 'Growth Tech';
+                return 'Other';
+            };
+
+            onMounted(() => { 
+                // 預設載入 GAS API 資料
+                loadData(); 
+            });
+
+            return {
+                rawTrades, showSettings, googleSheetUrl, dataSourceType, dataSourceColor,
+                kpi, uniqueSymbols, filteredTrades, paginatedTrades, concentrationStats,
+                filterSymbol, filterType, sortBy, timeRange,
+                currentPage, pageSize, selectedSymbol, symbolStats,
+                sentiment, 
+                bubbleRaw, indicatorScores, bubbleScore, bubbleLevelText, bubbleLevelClass,
+                account, 
+                toggleSettings, fetchData, filterTimeRange, sortTrades,
+                prevPage, nextPage, openDetail, closeDetail,
+                formatCurrency, formatPrice, formatNumber, getPnLClass, getSymbolCategory,
+                getSentimentColor, getSentimentBgColor, getSentimentTextColor, getSentimentText
+            };
+        }
+    }).mount('#app');
+</script>
+</body>
+</html>
